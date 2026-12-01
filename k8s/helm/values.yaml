@@ -11,7 +11,7 @@ circuitBreaker:
 
 apps:
   onlineconversation:
-    image: "backend/onlineconversation:333f407"
+    image: "backend/onlineconversation:8ac8c3a"
     port: 8080
     routePath: /onlineconversation
     kafka: true
