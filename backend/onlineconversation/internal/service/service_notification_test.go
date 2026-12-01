@@ -1,10 +1,9 @@
-package test
+package service
 
 import (
 	"backend/common"
 	"backend/onlineconversation/internal/projection"
 	"backend/onlineconversation/internal/repository"
-	"backend/onlineconversation/internal/service"
 	"context"
 	"encoding/json"
 	"testing"
@@ -65,7 +64,7 @@ func TestScheduleNotification_rejectedWithin15MinutesOfStart(t *testing.T) {
 
 	err := newService(t, repo).ScheduleNotification(context.Background(), memberId, conversationId)
 
-	assert.ErrorIs(t, err, service.ErrTooLateForNotification)
+	assert.ErrorIs(t, err, ErrTooLateForNotification)
 }
 
 func TestCancelNotification_publishesACancelEvent(t *testing.T) {

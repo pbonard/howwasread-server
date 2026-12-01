@@ -2,7 +2,7 @@
 // github.com/vektra/mockery
 // template: testify
 
-package test
+package service
 
 import (
 	"backend/onlineconversation/internal/dto"
