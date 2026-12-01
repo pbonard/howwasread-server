@@ -1,6 +1,7 @@
 # go tool mockery generates testify mocks.
 # - common interfaces go to common/mocks (package mocks), shared by every service's tests
-# - a service's own interfaces go to <service>/test as _test.go files
+# - a service's own interfaces go, as _test.go files, into the package whose tests use them
+#   (e.g. repository/client mocks into internal/service, the Service mock into internal/controller)
 template: testify
 filename: "mock_{{.InterfaceName | snakecase}}_test.go"
 structname: "Mock{{.InterfaceName}}"
@@ -21,21 +22,21 @@ packages:
     interfaces:
       Repository:
         configs:
-          - dir: onlineconversation/test
-            pkgname: test
+          - dir: onlineconversation/internal/service
+            pkgname: service
       Tx:
         configs:
-          - dir: onlineconversation/test
-            pkgname: test
+          - dir: onlineconversation/internal/service
+            pkgname: service
   backend/onlineconversation/internal/service:
     interfaces:
       Service:
         configs:
-          - dir: onlineconversation/test
-            pkgname: test
+          - dir: onlineconversation/internal/controller
+            pkgname: controller
   backend/onlineconversation/internal/client:
     interfaces:
       ModerationClient:
         configs:
-          - dir: onlineconversation/test
-            pkgname: test
+          - dir: onlineconversation/internal/service
+            pkgname: service

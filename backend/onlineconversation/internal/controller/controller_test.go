@@ -1,7 +1,6 @@
-package test
+package controller
 
 import (
-	"backend/onlineconversation/internal/controller"
 	"backend/onlineconversation/internal/dto"
 	"fmt"
 	"net/http"
@@ -17,7 +16,7 @@ import (
 
 func serve(svc *MockService, method, target, userId, body string) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
-	controller.NewController(svc, mux)
+	NewController(svc, mux)
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	if userId != "" {
 		req.Header.Set("X-User-Id", userId)
@@ -27,7 +26,11 @@ func serve(svc *MockService, method, target, userId, body string) *httptest.Resp
 	return rec
 }
 
-var idBody = fmt.Sprintf(`{"id":"%s"}`, conversationId)
+var (
+	memberId       = uuid.New()
+	conversationId = uuid.New()
+	idBody         = fmt.Sprintf(`{"id":"%s"}`, conversationId)
+)
 
 func TestController_create(t *testing.T) {
 	svc := NewMockService(t)

@@ -1,11 +1,10 @@
-package test
+package service
 
 import (
 	"backend/common/mocks"
 	"backend/onlineconversation/internal/dto"
 	"backend/onlineconversation/internal/projection"
 	"backend/onlineconversation/internal/repository"
-	"backend/onlineconversation/internal/service"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,8 +24,8 @@ var (
 	errDB          = errors.New("mysql down")
 )
 
-func newService(t *testing.T, repo *MockRepository) service.Service {
-	return service.NewService(repo, mocks.NewMockSyncProducer(t), NewMockModerationClient(t))
+func newService(t *testing.T, repo *MockRepository) Service {
+	return NewService(repo, mocks.NewMockSyncProducer(t), NewMockModerationClient(t))
 }
 
 // ---------------------------------------------------------------- create
@@ -74,7 +73,7 @@ func TestModeratorGuardedActions(t *testing.T) {
 	actions := []struct {
 		name   string
 		expect func(r *MockRepository_Expecter) *mock.Call
-		call   func(s service.Service) error
+		call   func(s Service) error
 		denied string
 	}{
 		{
@@ -82,7 +81,7 @@ func TestModeratorGuardedActions(t *testing.T) {
 			expect: func(r *MockRepository_Expecter) *mock.Call {
 				return r.UpdateConversationIfModerator(mock.Anything, mock.Anything, memberId, mock.Anything).Call
 			},
-			call: func(s service.Service) error {
+			call: func(s Service) error {
 				return s.UpdateConversation(context.Background(), memberId, dto.UpdateConversationRequest{Id: conversationId})
 			},
 			denied: "can't update conversation",
@@ -92,7 +91,7 @@ func TestModeratorGuardedActions(t *testing.T) {
 			expect: func(r *MockRepository_Expecter) *mock.Call {
 				return r.AddBanIdIfModerator(mock.Anything, mock.Anything, conversationId, memberId, banId).Call
 			},
-			call: func(s service.Service) error {
+			call: func(s Service) error {
 				return s.BanParticipant(context.Background(), memberId, conversationId, banId)
 			},
 			denied: "can't ban participant",
