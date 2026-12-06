@@ -78,7 +78,7 @@ class ReportConsumerTest {
 
   @Test
   void consume_firstFailureSendsFullRetryEvent() throws Exception {
-    doThrow(new IllegalStateException("ollama timeout")).when(offlineConversationService).manageReport(conversationId);
+    doThrow(new IllegalStateException("llm timeout")).when(offlineConversationService).manageReport(conversationId);
     when(kafkaTemplate.send(eq(KafkaConfig.RETRY_TOPIC), any(byte[].class), anyString()))
         .thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
     var record = record();
@@ -89,7 +89,7 @@ class ReportConsumerTest {
     String partitionId = "offline-conversation:offline-conversation:1:7";
     JsonNode event = sentRetryEvent(partitionId);
     assertThat(event.get("partitionId").asString()).isEqualTo(partitionId);
-    assertThat(event.get("reason").asString()).isEqualTo("ollama timeout");
+    assertThat(event.get("reason").asString()).isEqualTo("llm timeout");
     assertThat(event.get("backoff").asLong()).isBetween(1800L, 2200L);
     assertThat(event.get("multiplier").asLong()).isEqualTo(2);
     assertThat(event.get("cap").asLong()).isEqualTo(15000000);
@@ -119,7 +119,7 @@ class ReportConsumerTest {
 
   @Test
   void consume_failedHandOffThrowsSoTheRecordIsRetried() {
-    doThrow(new IllegalStateException("ollama timeout")).when(offlineConversationService).manageReport(conversationId);
+    doThrow(new IllegalStateException("llm timeout")).when(offlineConversationService).manageReport(conversationId);
     when(kafkaTemplate.send(eq(KafkaConfig.RETRY_TOPIC), any(byte[].class), anyString()))
         .thenReturn(CompletableFuture.failedFuture(new RuntimeException("broker down")));
 

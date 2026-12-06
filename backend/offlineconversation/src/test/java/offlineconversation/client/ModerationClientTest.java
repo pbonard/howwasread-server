@@ -25,11 +25,11 @@ class ModerationClientTest {
   private final AtomicReference<String> responseBody = new AtomicReference<>();
   private HttpServer server;
 
-  // a local ollama stand-in, records the request and answers with responseBody
+  // a local vllm stand-in, records the request and answers with responseBody
   @BeforeEach
   void setUp() throws IOException {
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-    server.createContext("/api/chat", exchange -> {
+    server.createContext("/v1/chat/completions", exchange -> {
       requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
       byte[] body = responseBody.get().getBytes(StandardCharsets.UTF_8);
       exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -61,11 +61,12 @@ class ModerationClientTest {
     client("custom policy", "hate, scam ,").evaluate(contents("Hamlet"));
 
     JsonNode req = objectMapper.readTree(requestBody.get());
-    assertThat(req.get("model").asString()).isEqualTo("qwen3:8b");
-    assertThat(req.get("stream").asBoolean()).isFalse();
-    assertThat(req.get("think").asBoolean()).isFalse();
-    assertThat(req.get("options").get("temperature").asInt()).isZero();
-    assertThat(req.get("format").get("properties").get("category").get("enum").toString())
+    assertThat(req.get("model").asString()).isEqualTo("qwen3-8b");
+    assertThat(req.get("temperature").asDouble()).isZero();
+    assertThat(req.get("chat_template_kwargs").get("enable_thinking").asBoolean()).isFalse();
+    assertThat(req.get("response_format").get("type").asString()).isEqualTo("json_schema");
+    assertThat(req.get("response_format").get("json_schema").get("schema")
+        .get("properties").get("category").get("enum").toString())
         .isEqualTo("[\"none\",\"hate\",\"scam\"]");
     String system = req.get("messages").get(0).get("content").asString();
     // the guard is appended even to a custom policy
@@ -82,7 +83,8 @@ class ModerationClientTest {
 
     JsonNode req = objectMapper.readTree(requestBody.get());
     assertThat(req.get("messages").get(0).get("content").asString()).startsWith("You are a content moderator");
-    assertThat(req.get("format").get("properties").get("category").get("enum")).hasSize(9);
+    assertThat(req.get("response_format").get("json_schema").get("schema")
+        .get("properties").get("category").get("enum")).hasSize(9);
   }
 
   @Test
@@ -90,7 +92,7 @@ class ModerationClientTest {
     respond("length", "{\"reason\":\"trunc");
 
     assertThatThrownBy(() -> client("", "").evaluate(contents("Hamlet")))
-        .hasMessage("ollama stopped with \"length\"");
+        .hasMessage("llm stopped with \"length\"");
   }
 
   @Test
@@ -115,15 +117,16 @@ class ModerationClientTest {
 
   private ModerationClient client(String policy, String categories) {
     return new ModerationClient(objectMapper,
-        "http://127.0.0.1:" + server.getAddress().getPort(), "qwen3:8b", policy, categories);
+        "http://127.0.0.1:" + server.getAddress().getPort(), "qwen3-8b", policy, categories);
   }
 
-  private void respond(String doneReason, String content) {
+  private void respond(String finishReason, String content) {
     responseBody.set(objectMapper.writeValueAsString(java.util.Map.of(
-        "model", "qwen3:8b",
-        "message", java.util.Map.of("role", "assistant", "content", content),
-        "done", true,
-        "done_reason", doneReason)));
+        "model", "qwen3-8b",
+        "choices", java.util.List.of(java.util.Map.of(
+            "index", 0,
+            "message", java.util.Map.of("role", "assistant", "content", content),
+            "finish_reason", finishReason)))));
   }
 
   private ReportContents contents(String novel) {

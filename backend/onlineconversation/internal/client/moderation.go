@@ -21,7 +21,7 @@ type ModerationClient interface {
 	Model() string
 }
 
-// a field longer than this is cut, a long text dilutes the policy and the context is 4096 tokens
+// a field longer than this is cut, a long text dilutes the policy
 const maxFieldRunes = 2000
 
 // used when MODERATION_CATEGORIES is empty, "none" is always added by the client
@@ -68,20 +68,32 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model    string         `json:"model"`
-	Stream   bool           `json:"stream"`
-	Think    bool           `json:"think"`
-	Options  map[string]any `json:"options"`
-	Format   any            `json:"format"`
-	Messages []chatMessage  `json:"messages"`
+	Model          string         `json:"model"`
+	Temperature    float64        `json:"temperature"`
+	ResponseFormat responseFormat `json:"response_format"`
+	// qwen3's chat template skips the <think> block with enable_thinking false
+	ChatTemplateKwargs map[string]any `json:"chat_template_kwargs"`
+	Messages           []chatMessage  `json:"messages"`
+}
+
+type responseFormat struct {
+	Type       string     `json:"type"`
+	JSONSchema jsonSchema `json:"json_schema"`
+}
+
+type jsonSchema struct {
+	Name   string         `json:"name"`
+	Schema map[string]any `json:"schema"`
 }
 
 type chatResponse struct {
-	Message    chatMessage `json:"message"`
-	DoneReason string      `json:"done_reason"`
+	Choices []struct {
+		Message      chatMessage `json:"message"`
+		FinishReason string      `json:"finish_reason"`
+	} `json:"choices"`
 }
 
-type ollamaClient struct {
+type llmClient struct {
 	http   *http.Client
 	url    string
 	model  string
@@ -89,18 +101,19 @@ type ollamaClient struct {
 	schema map[string]any
 }
 
-// NewOllamaClient reads the policy and its categories from the env, so they change with a restart, not a new image
-func NewOllamaClient() ModerationClient {
+// NewLLMClient reads the policy and its categories from the env, so they change with a restart, not a new image
+func NewLLMClient() ModerationClient {
 	var categories []string
 	for _, c := range strings.Split(os.Getenv("MODERATION_CATEGORIES"), ",") {
 		if c = strings.TrimSpace(c); c != "" {
 			categories = append(categories, c)
 		}
 	}
-	return NewOllamaClientWith(os.Getenv("OLLAMA_URL"), os.Getenv("OLLAMA_MODEL"), os.Getenv("MODERATION_POLICY"), categories)
+	return NewLLMClientWith(os.Getenv("LLM_URL"), os.Getenv("LLM_MODEL"), os.Getenv("MODERATION_POLICY"), categories)
 }
 
-func NewOllamaClientWith(baseURL, model, policy string, categories []string) ModerationClient {
+// NewLLMClientWith asks an OpenAI-compatible chat api, the vllm in the ml namespace
+func NewLLMClientWith(baseURL, model, policy string, categories []string) ModerationClient {
 	if strings.TrimSpace(policy) == "" {
 		slog.Warn("MODERATION_POLICY is empty, the default policy is used")
 		policy = defaultPolicy
@@ -109,27 +122,27 @@ func NewOllamaClientWith(baseURL, model, policy string, categories []string) Mod
 		slog.Warn("MODERATION_CATEGORIES is empty, the default categories are used")
 		categories = defaultCategories
 	}
-	return &ollamaClient{
+	return &llmClient{
 		// a timeout is an error, the report goes to the retryer
 		http:   &http.Client{Timeout: 60 * time.Second},
-		url:    baseURL + "/api/chat",
+		url:    baseURL + "/v1/chat/completions",
 		model:  model,
 		policy: strings.TrimSpace(policy) + policySuffix,
 		schema: verdictSchema(append([]string{"none"}, categories...)),
 	}
 }
 
-func (c *ollamaClient) Model() string {
+func (c *llmClient) Model() string {
 	return c.model
 }
 
-func (c *ollamaClient) Evaluate(ctx context.Context, contents projection.Contents) (dto.Verdict, error) {
+func (c *llmClient) Evaluate(ctx context.Context, contents projection.Contents) (dto.Verdict, error) {
 	body, err := json.Marshal(chatRequest{
-		Model:   c.model,
-		Stream:  false,
-		Think:   false,
-		Options: map[string]any{"temperature": 0, "num_ctx": 4096},
-		Format:  c.schema,
+		Model:       c.model,
+		Temperature: 0,
+		// the server constrains the output to the schema, so content is always a verdict unless it's cut off
+		ResponseFormat:     responseFormat{Type: "json_schema", JSONSchema: jsonSchema{Name: "verdict", Schema: c.schema}},
+		ChatTemplateKwargs: map[string]any{"enable_thinking": false},
 		Messages: []chatMessage{
 			{Role: "system", Content: c.policy},
 			{Role: "user", Content: userMessage(contents)},
@@ -146,12 +159,12 @@ func (c *ollamaClient) Evaluate(ctx context.Context, contents projection.Content
 
 	res, err := c.http.Do(req)
 	if err != nil {
-		slog.Error("fail to call ollama", "err", err)
+		slog.Error("fail to call llm", "err", err)
 		return dto.Verdict{}, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return dto.Verdict{}, fmt.Errorf("ollama returned status %d", res.StatusCode)
+		return dto.Verdict{}, fmt.Errorf("llm returned status %d", res.StatusCode)
 	}
 
 	var cr chatResponse
@@ -159,15 +172,19 @@ func (c *ollamaClient) Evaluate(ctx context.Context, contents projection.Content
 	if err != nil {
 		return dto.Verdict{}, err
 	}
+	if len(cr.Choices) != 1 {
+		return dto.Verdict{}, fmt.Errorf("llm returned %d choices", len(cr.Choices))
+	}
+	choice := cr.Choices[0]
 	// "length" cuts the json off
-	if cr.DoneReason != "stop" {
-		return dto.Verdict{}, fmt.Errorf("ollama stopped with %q", cr.DoneReason)
+	if choice.FinishReason != "stop" {
+		return dto.Verdict{}, fmt.Errorf("llm stopped with %q", choice.FinishReason)
 	}
 	// content is the verdict json as a string
 	var v dto.Verdict
-	err = json.Unmarshal([]byte(cr.Message.Content), &v)
+	err = json.Unmarshal([]byte(choice.Message.Content), &v)
 	if err != nil {
-		slog.Error("fail to unmarshal verdict", "err", err, "content", cr.Message.Content)
+		slog.Error("fail to unmarshal verdict", "err", err, "content", choice.Message.Content)
 		return dto.Verdict{}, err
 	}
 	return v, nil

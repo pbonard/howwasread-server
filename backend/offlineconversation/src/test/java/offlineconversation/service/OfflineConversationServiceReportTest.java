@@ -147,9 +147,9 @@ class OfflineConversationServiceReportTest {
   @Test
   void manageReport_failedEvaluationIsRetriedWithoutTransaction() {
     when(offlineConversationRepository.findReportTarget(conversationId)).thenReturn(Optional.of(target(null, 0L)));
-    when(moderationClient.evaluate(any())).thenThrow(new IllegalStateException("ollama timeout"));
+    when(moderationClient.evaluate(any())).thenThrow(new IllegalStateException("llm timeout"));
 
-    assertThatThrownBy(() -> offlineConversationService.manageReport(conversationId)).hasMessage("ollama timeout");
+    assertThatThrownBy(() -> offlineConversationService.manageReport(conversationId)).hasMessage("llm timeout");
 
     verifyNoInteractions(transactionManager);
   }

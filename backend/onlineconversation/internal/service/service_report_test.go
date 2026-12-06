@@ -91,11 +91,11 @@ func TestManageReport_failedEvaluationIsRetriedWithoutTransaction(t *testing.T) 
 	repo, m := NewMockRepository(t), NewMockModerationClient(t)
 	repo.EXPECT().Tx().Return(nil)
 	repo.EXPECT().FindReportTarget(mock.Anything, mock.Anything, conversationId).Return(projection.ReportTarget{}, nil)
-	m.EXPECT().Evaluate(mock.Anything, mock.Anything).Return(dto.Verdict{}, errors.New("ollama timeout"))
+	m.EXPECT().Evaluate(mock.Anything, mock.Anything).Return(dto.Verdict{}, errors.New("llm timeout"))
 
 	err := newReportService(t, repo, m).ManageReport(context.Background(), conversationId)
 
-	assert.EqualError(t, err, "ollama timeout")
+	assert.EqualError(t, err, "llm timeout")
 }
 
 func TestManageReport_contentChangedWithCleanVerdictIsRetried(t *testing.T) {

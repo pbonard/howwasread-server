@@ -22,7 +22,7 @@ func NewServer() {
 
 	r := repository.NewRepository()
 
-	s := service.NewService(r, kp, client.NewOllamaClient())
+	s := service.NewService(r, kp, client.NewLLMClient())
 
 	mux := http.NewServeMux()
 

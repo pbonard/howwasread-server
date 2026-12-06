@@ -24,7 +24,7 @@ import java.util.UUID;
 @Component
 public class ModerationClient {
 
-  // a field longer than this is cut, a long text dilutes the policy and the context is 4096 tokens
+  // a field longer than this is cut, a long text dilutes the policy
   private static final int MAX_FIELD_CODE_POINTS = 2000;
 
   // used when MODERATION_CATEGORIES is empty, "none" is always added by the client
@@ -61,11 +61,12 @@ public class ModerationClient {
   private final String policy;
   private final Map<String, Object> schema;
 
-  // the policy and its categories come from the env, so they change with a restart, not a new image
+  // asks an OpenAI-compatible chat api, the vllm in the ml namespace. the policy and its categories come from the
+  // env, so they change with a restart, not a new image
   public ModerationClient(
       ObjectMapper objectMapper,
-      @Value("${OLLAMA_URL:}") String baseUrl,
-      @Value("${OLLAMA_MODEL:}") String model,
+      @Value("${LLM_URL:}") String baseUrl,
+      @Value("${LLM_MODEL:}") String model,
       @Value("${MODERATION_POLICY:}") String policy,
       @Value("${MODERATION_CATEGORIES:}") String categories) {
     if (policy.isBlank()) {
@@ -117,15 +118,30 @@ public class ModerationClient {
 
   private record ChatRequest(
       String model,
-      boolean stream,
-      boolean think,
-      Map<String, Object> options,
-      Object format, List<ChatMessage> messages) {
+      double temperature,
+      @JsonProperty("response_format") ResponseFormat responseFormat,
+      // qwen3's chat template skips the <think> block with enable_thinking false
+      @JsonProperty("chat_template_kwargs") Map<String, Object> chatTemplateKwargs,
+      List<ChatMessage> messages) {
+  }
+
+  private record ResponseFormat(
+      String type,
+      @JsonProperty("json_schema") JsonSchema jsonSchema) {
+  }
+
+  private record JsonSchema(
+      String name,
+      Map<String, Object> schema) {
   }
 
   private record ChatResponse(
+      List<Choice> choices) {
+  }
+
+  private record Choice(
       ChatMessage message,
-      @JsonProperty("done_reason") String doneReason) {
+      @JsonProperty("finish_reason") String finishReason) {
   }
 
   public String model() {
@@ -134,26 +150,28 @@ public class ModerationClient {
 
   public Verdict evaluate(ReportContents contents) {
     ChatResponse res = restClient.post()
-        .uri("/api/chat")
+        .uri("/v1/chat/completions")
         .contentType(MediaType.APPLICATION_JSON)
-        .body(new ChatRequest(model, false, false,
-            Map.of("temperature", 0, "num_ctx", 4096),
-            schema,
+        // the server constrains the output to the schema, so content is always a verdict unless it's cut off
+        .body(new ChatRequest(model, 0,
+            new ResponseFormat("json_schema", new JsonSchema("verdict", schema)),
+            Map.of("enable_thinking", false),
             List.of(new ChatMessage("system", policy), new ChatMessage("user", userMessage(contents)))))
         .retrieve()
         .body(ChatResponse.class);
-    if (res == null || res.message() == null) {
-      throw new IllegalStateException("ollama returned an empty body");
+    if (res == null || res.choices() == null || res.choices().size() != 1 || res.choices().get(0).message() == null) {
+      throw new IllegalStateException("llm returned no single choice");
     }
+    Choice choice = res.choices().get(0);
     // "length" cuts the json off
-    if (!"stop".equals(res.doneReason())) {
-      throw new IllegalStateException("ollama stopped with \"" + res.doneReason() + "\"");
+    if (!"stop".equals(choice.finishReason())) {
+      throw new IllegalStateException("llm stopped with \"" + choice.finishReason() + "\"");
     }
     // content is the verdict json as a string
     try {
-      return objectMapper.readValue(res.message().content(), Verdict.class);
+      return objectMapper.readValue(choice.message().content(), Verdict.class);
     } catch (RuntimeException e) {
-      log.error("fail to unmarshal verdict, content: {}", res.message().content(), e);
+      log.error("fail to unmarshal verdict, content: {}", choice.message().content(), e);
       throw e;
     }
   }
